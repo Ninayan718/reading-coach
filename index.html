@@ -147,6 +147,9 @@ textarea{resize:vertical;min-height:74px;line-height:1.55}
 
 /* note cards */
 .note-item{border:1px solid var(--line);border-radius:var(--radius-s);padding:12px;margin-bottom:10px;background:var(--surface)}
+.chapter-box{background:var(--surface-2);border-color:var(--line);margin-bottom:12px}
+.chapter-box .field{margin-bottom:9px}
+.chapter-box .field:last-child{margin-bottom:0}
 .note-grid{display:grid;grid-template-columns:1fr;gap:8px}
 .note-kv{font-size:13.5px}
 .note-kv b{color:var(--accent);font-weight:600;font-size:12px;display:block;margin-bottom:1px}
@@ -249,10 +252,9 @@ window.RC_CONTENT = (function () {
       title: '精读',
       subtitle: '问题—答案笔记',
       desc: '对圈定的每个章节，只记四栏：问题 / 作者答案 / 关键证据 / 我的行动。每章最多 3 条，不抄书不划线。',
-      fields: [
-        { key: 'noteHint', label: '这章我最想回答的问题', ph: '例：怎么判断一个市场能不能进？' }
-      ],
-      promptLead: '划线不等于吸收。每条笔记必须落到一个"我的行动"。'
+      fields: [],
+      multiNotes: true,
+      promptLead: '划线不等于吸收。每条笔记必须落到一个"我的行动"。每章一个框，框内四栏。'
     },
     {
       id: 's3',
@@ -512,6 +514,32 @@ window.RC_CONTENT = (function () {
   }
 
   /* ---------- run ---------- */
+  function renderChapterNotes(b) {
+    var NS = [
+      { k: 'question', l: '问题', ph: '这章我想回答什么？' },
+      { k: 'answer', l: '作者答案', ph: '书里怎么说的？' },
+      { k: 'evidence', l: '关键证据 / 案例', ph: '例子、数据、故事' },
+      { k: 'action', l: '我的行动', ph: '明天就能做的一件事' }
+    ];
+    var html = '<div class="section-title">按章笔记 · 每章一个框</div>';
+    b.notes.forEach(function (n, i) {
+      html += '<div class="card tight chapter-box">' +
+        '<div class="row between" style="margin-bottom:8px">' +
+          '<span class="tag">第 ' + (i + 1) + ' 章</span>' +
+          '<button class="btn ghost sm" data-act="delNote" data-id="' + n.id + '">删</button>' +
+        '</div>' +
+        '<label class="field"><span class="lb">章节名 / 主题</span>' +
+          '<input type="text" data-note-id="' + n.id + '" data-note-field="chapter" value="' + esc(n.chapter || '') + '" placeholder="例：准则1 工作要深入"></label>';
+      NS.forEach(function (f) {
+        html += '<label class="field"><span class="lb">' + f.l + '</span>' +
+          '<textarea data-note-id="' + n.id + '" data-note-field="' + f.k + '" placeholder="' + esc(f.ph) + '">' +
+          esc(n[f.k] || '') + '</textarea></label>';
+      });
+      html += '</div>';
+    });
+    html += '<button class="btn" style="width:100%" data-act="addNoteInline">+ 添加一章</button>';
+    return html;
+  }
   function renderRun() {
     var b = activeBook();
     if (!b) return '<div class="empty"><div>先在书架新建一本书。</div><div style="margin-top:14px"><button class="btn primary" data-act="addBook">+ 新书</button></div></div>';
@@ -537,6 +565,7 @@ window.RC_CONTENT = (function () {
         '<textarea data-stage="' + s.id + '" data-field="' + f.key + '" placeholder="' + esc(f.ph) + '">' +
         esc(st.fields[f.key] || '') + '</textarea></label>';
     });
+    if (s.multiNotes) html += renderChapterNotes(b);
     html += '<label class="check ' + (st.done ? 'done' : '') + '" style="border-top:1px solid var(--line);padding-top:12px">' +
       '<input type="checkbox" data-act="stageDone" data-stage="' + s.id + '" ' + (st.done ? 'checked' : '') + '>' +
       '<span>这一步做完了</span></label>' +
@@ -733,6 +762,10 @@ window.RC_CONTENT = (function () {
       b.notes = b.notes.filter(function (x) { return x.id !== dnid; });
       save(); renderAll(); return;
     }
+    if (act === 'addNoteInline') {
+      b.notes.push({ id: uid(), chapter: '', question: '', answer: '', evidence: '', action: '' });
+      save(); renderAll(); return;
+    }
     if (act === 'addAction') {
       var txt = val('newAction');
       if (!txt) { toast('先写下动作'); return; }
@@ -776,10 +809,17 @@ window.RC_CONTENT = (function () {
   function handleInput(e) {
     var t = e.target;
     if (!t.getAttribute) return;
+    var b = activeBook();
+    if (!b) return;
     var stageId = t.getAttribute('data-stage'), field = t.getAttribute('data-field');
     if (stageId && field) {
-      var b = activeBook();
-      if (b) { b.stages[stageId].fields[field] = t.value; save(); }
+      if (!b.stages[stageId].fields) b.stages[stageId].fields = {};
+      b.stages[stageId].fields[field] = t.value; save(); return;
+    }
+    var noteId = t.getAttribute('data-note-id'), noteField = t.getAttribute('data-note-field');
+    if (noteId && noteField) {
+      var n = b.notes.find(function (x) { return x.id === noteId; });
+      if (n) { n[noteField] = t.value; save(); }
     }
   }
 
