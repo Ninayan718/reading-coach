@@ -355,7 +355,8 @@ window.RC_CONTENT = (function () {
     { id: 'library', label: '书架', icon: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>' },
     { id: 'run', label: '陪跑', icon: '<path d="M12 2l2.4 6.9L21 9.3l-5 4.3 1.6 6.6L12 17l-5.6 3.2L8 13.6 3 9.3l6.6-.4z"/>' },
     { id: 'notes', label: '笔记', icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>' },
-    { id: 'review', label: '复盘', icon: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>' }
+    { id: 'review', label: '复盘', icon: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>' },
+    { id: 'share', label: '分享', icon: '<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6l-4-4-4 4M12 2v14"/>' }
   ];
 
   var state = { books: [], activeId: null };
@@ -450,7 +451,8 @@ window.RC_CONTENT = (function () {
       library: ['读书陪跑器', '带着问题读，读完就能用'],
       run: ['陪跑 · 五步', C.STAGES[curStep] ? C.STAGES[curStep].title : ''],
       notes: ['问题—答案笔记', '每章最多 3 条，落到行动'],
-      review: ['复盘', '7 天行动 + 1/7/30 复习']
+      review: ['复盘', '7 天行动 + 1/7/30 复习'],
+      share: ['分享', '生成长图 + 公众号文案']
     };
     document.getElementById('pageTitle').textContent = titles[curTab][0];
     document.getElementById('pageSub').textContent = titles[curTab][1];
@@ -460,6 +462,7 @@ window.RC_CONTENT = (function () {
     else if (curTab === 'run') m.innerHTML = renderRun();
     else if (curTab === 'notes') m.innerHTML = renderNotes();
     else if (curTab === 'review') m.innerHTML = renderReview();
+    else if (curTab === 'share') { m.innerHTML = renderShare(); drawShare(); }
   }
   function renderTabs() {
     document.getElementById('tabbar').innerHTML = TABS.map(function (t) {
@@ -480,6 +483,8 @@ window.RC_CONTENT = (function () {
       h = '<button class="btn primary sm" data-act="addNote">+ 记一条</button>';
     } else if (curTab === 'review') {
       h = b ? '<button class="btn ghost sm" data-act="editBook">编辑</button>' : '';
+    } else if (curTab === 'share') {
+      h = '';
     }
     document.getElementById('hdActions').innerHTML = h;
   }
@@ -648,6 +653,166 @@ window.RC_CONTENT = (function () {
     return html;
   }
 
+  /* ---------- share ---------- */
+  var shareStyle = 'gzh';
+  function renderShare() {
+    if (!state.books.length) {
+      return '<div class="empty"><div class="big">书</div><div>还没有书可以分享。<br>先在书架新建一本并完成陪跑。</div></div>';
+    }
+    var html = '<div class="card tight">' +
+      '<label class="field" style="margin:0"><span class="lb">选择要分享的书</span>' +
+      '<div class="select-wrap"><select id="shareSel">' +
+      state.books.map(function (b) {
+        return '<option value="' + b.id + '" ' + (b.id === state.activeId ? 'selected' : '') + '>' + esc(b.title) + '</option>';
+      }).join('') + '</select></div></label></div>';
+    html += '<div class="section-title">风格</div>' +
+      '<div class="row" id="shareStyle" style="gap:8px;margin-bottom:12px">' +
+      '<button class="btn sm ' + (shareStyle === 'gzh' ? 'primary' : '') + '" data-style="gzh">公众号绿</button>' +
+      '<button class="btn sm ' + (shareStyle === 'warm' ? 'primary' : '') + '" data-style="warm">暖纸橙</button>' +
+      '</div>';
+    html += '<div class="card" style="text-align:center">' +
+      '<canvas id="shareCv" style="width:100%;max-width:340px;height:auto;border-radius:8px"></canvas>' +
+      '<div class="row" style="margin-top:12px;gap:8px">' +
+      '<button class="btn primary grow" data-act="dlImage">保存长图</button>' +
+      '<button class="btn grow" data-act="copyShareText">复制文案</button>' +
+      '</div>' +
+      '<div class="tiny" style="margin-top:8px">长图可直接存进相册；文案粘到公众号编辑器即可。手机上如未自动下载，长按图片保存。</div>' +
+      '</div>';
+    html += '<div class="section-title">公众号文案（可复制后编辑）</div>' +
+      '<div class="card"><div id="copyText" class="prompt-box" style="max-height:none"></div></div>';
+    return html;
+  }
+  function rr(ctx, x, y, w, h, r, fill) {
+    ctx.beginPath(); ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  }
+  function wrap(ctx, text, maxW, maxLines) {
+    var lines = [], cur = '';
+    var chars = String(text == null ? '' : text).split('');
+    for (var i = 0; i < chars.length; i++) {
+      var ch = chars[i];
+      if (ctx.measureText(cur + ch).width > maxW && cur) { lines.push(cur); cur = ch; }
+      else cur += ch;
+    }
+    if (cur) lines.push(cur);
+    if (maxLines && lines.length > maxLines) {
+      lines.length = maxLines;
+      lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + '…';
+    }
+    return lines;
+  }
+  function buildShareCopy(b) {
+    var done = C.STAGES.filter(function (s) { return b.stages[s.id] && b.stages[s.id].done; }).length;
+    var notes = (b.notes || []).filter(function (n) { return n.action || n.answer; }).slice(0, 3);
+    var noteLines = notes.length
+      ? notes.map(function (n, i) { return (i + 1) + '. ' + (n.chapter || '一章') + '：' + (n.action || n.answer || ''); }).join('\n')
+      : '（还没填章节笔记）';
+    var acts = (b.actions || []).filter(function (a) { return a.text; });
+    var actLines = acts.length ? acts.map(function (a) { return '· ' + a.text; }).join('\n') : '（还没定行动）';
+    var review = b.finishedAt
+      ? '读完于 ' + fmt(b.finishedAt) + '，第 1 / 7 / 30 天各复盘一次，只看笔记不重读全书。'
+      : '还没标记读完，读完后再安排复习。';
+    return '【读书陪跑 · 《' + (b.title || '这本书') + '》】\n\n' +
+      '我带着一个问题读这本书：\n' + (b.problem || '（还没写想解决的问题）') + '\n' +
+      '读完想拿到：' + (b.output || '（还没定产出）') + '\n\n' +
+      '用五步走：定问题 → 预读抓骨架 → 精读记笔记 → 合书复述 → 落地行动。目前走到第 ' + done + '/5 步。\n\n' +
+      '最有用的三条笔记：\n' + noteLines + '\n\n' +
+      '接下来 7 天要做的：\n' + actLines + '\n\n' +
+      review + '\n\n' +
+      '带着问题读，只读关键，合书复述，立刻用一次。\n\n' +
+      '#读书陪跑 #小言的爱与成长';
+  }
+  function drawShare() {
+    var sel = document.getElementById('shareSel'); if (!sel) return;
+    var b = state.books.find(function (x) { return x.id === sel.value; }); if (!b) return;
+    var cv = document.getElementById('shareCv'); if (!cv) return;
+    var ctx = cv.getContext('2d');
+    var W = 750, H = 1400, sc = 2;
+    cv.width = W * sc; cv.height = H * sc;
+    ctx.scale(sc, sc);
+    var gzh = shareStyle === 'gzh';
+    var pri = gzh ? '#5C7F6E' : '#8C5A3C', priD = gzh ? '#3E6352' : '#6B422B';
+    var priL = gzh ? '#EAF3ED' : '#F3E7DD', acc = gzh ? '#7A9E88' : '#A9714F';
+    var bg = gzh ? '#F7F8F4' : '#FCF9F4', text = '#3D3632', soft = '#948A82', line = '#E8E1D9';
+    var F = '-apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = pri; ctx.fillRect(0, 0, W, 10);
+    rr(ctx, 48, 48, 176, 36, 18, pri);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 17px ' + F; ctx.fillText('读书陪跑器', 72, 73);
+    ctx.fillStyle = text; ctx.font = 'bold 40px ' + F;
+    var tl = wrap(ctx, '《' + (b.title || '这本书') + '》', W - 96, 2);
+    tl.forEach(function (l, i) { ctx.fillText(l, 48, 150 + i * 50); });
+    var y = 150 + tl.length * 50 + 6;
+    ctx.fillStyle = soft; ctx.font = '17px ' + F;
+    ctx.fillText('小言的爱与成长 · 带着问题读，读完就能用', 48, y);
+    y += 26; ctx.strokeStyle = line; ctx.beginPath(); ctx.moveTo(48, y); ctx.lineTo(W - 48, y); ctx.stroke();
+    y += 26;
+    rr(ctx, 48, y, W - 96, 104, 14, '#fff');
+    ctx.fillStyle = soft; ctx.font = '15px ' + F; ctx.fillText('我带着这个问题读', 68, y + 30);
+    ctx.fillStyle = text; ctx.font = '21px ' + F;
+    wrap(ctx, b.problem || '—', W - 136, 2).forEach(function (l, i) { ctx.fillText(l, 68, y + 62 + i * 29); });
+    y += 120;
+    rr(ctx, 48, y, W - 96, 96, 14, '#fff');
+    ctx.fillStyle = acc; ctx.font = '15px ' + F; ctx.fillText('读完想拿到', 68, y + 30);
+    ctx.fillStyle = text; ctx.font = '21px ' + F;
+    wrap(ctx, b.output || '—', W - 136, 2).forEach(function (l, i) { ctx.fillText(l, 68, y + 62 + i * 29); });
+    y += 112;
+    var done = C.STAGES.filter(function (s) { return b.stages[s.id] && b.stages[s.id].done; }).length;
+    var cw = (W - 96 - 20) / 3;
+    [[done + '/5', '五步进度'], [(b.notes || []).length, '章节笔记'], [(b.actions || []).filter(function(a){return a.text;}).length, '落地行动']].forEach(function (v, i) {
+      var x = 48 + i * (cw + 10);
+      rr(ctx, x, y, cw, 88, 13, priL); ctx.textAlign = 'center';
+      ctx.fillStyle = pri; ctx.font = 'bold 30px ' + F; ctx.fillText(String(v[0]), x + cw / 2, y + 46);
+      ctx.fillStyle = soft; ctx.font = '13px ' + F; ctx.fillText(v[1], x + cw / 2, y + 70);
+      ctx.textAlign = 'left';
+    });
+    y += 106;
+    ctx.fillStyle = soft; ctx.font = '15px ' + F; ctx.fillText('最有用的笔记', 48, y + 18);
+    y += 34;
+    var notes = (b.notes || []).filter(function (n) { return n.action || n.answer; }).slice(0, 3);
+    if (!notes.length) {
+      ctx.fillStyle = soft; ctx.font = '17px ' + F; ctx.fillText('（还没填，去精读页记一条）', 48, y + 26); y += 56;
+    } else {
+      notes.forEach(function (n) {
+        var head = n.chapter || '一章';
+        var body = n.action || n.answer || '';
+        var hl = wrap(ctx, head, W - 130, 1);
+        var bl = wrap(ctx, body, W - 130, 2);
+        var bh = 30 + hl.length * 24 + bl.length * 27 + 14;
+        rr(ctx, 48, y, W - 96, bh, 12, '#fff');
+        ctx.fillStyle = pri; ctx.font = 'bold 16px ' + F;
+        hl.forEach(function (l, i) { ctx.fillText(l, 66, y + 28 + i * 24); });
+        ctx.fillStyle = text; ctx.font = '16px ' + F;
+        bl.forEach(function (l, i) { ctx.fillText(l, 66, y + 28 + hl.length * 24 + i * 27); });
+        y += bh + 10;
+      });
+    }
+    var acts = (b.actions || []).filter(function (a) { return a.text; }).slice(0, 3);
+    if (acts.length) {
+      ctx.fillStyle = soft; ctx.font = '15px ' + F; ctx.fillText('接下来 7 天', 48, y + 18);
+      y += 34;
+      acts.forEach(function (a) {
+        var al = wrap(ctx, '· ' + a.text, W - 120, 1);
+        rr(ctx, 48, y, W - 96, 40, 10, priL);
+        ctx.fillStyle = priD; ctx.font = '16px ' + F; ctx.fillText(al[0], 66, y + 26);
+        y += 48;
+      });
+    }
+    if (y < H - 150) {
+      y = Math.max(y + 6, H - 150);
+      rr(ctx, 48, y, W - 96, 76, 14, priL);
+      ctx.fillStyle = priD; ctx.font = 'bold 21px ' + F;
+      ctx.fillText('带着问题读，读完就能用。', 68, y + 46);
+    }
+    ctx.fillStyle = pri; ctx.font = '15px ' + F;
+    ctx.fillText('#读书陪跑  #小言的爱与成长', 48, H - 42);
+    ctx.textAlign = 'right'; ctx.fillStyle = soft; ctx.font = '14px ' + F;
+    ctx.fillText('读书陪跑器', W - 48, H - 42); ctx.textAlign = 'left';
+    var box = document.getElementById('copyText'); if (box) box.textContent = buildShareCopy(b);
+  }
+
   /* ---------- modals ---------- */
   function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
   function openBookModal(book) {
@@ -689,10 +854,28 @@ window.RC_CONTENT = (function () {
   /* ---------- actions ---------- */
   function val(id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; }
   function handleClick(e) {
+    var sty = e.target.closest('#shareStyle button');
+    if (sty) {
+      shareStyle = sty.getAttribute('data-style');
+      Array.prototype.forEach.call(document.querySelectorAll('#shareStyle button'), function (x) {
+        x.classList.toggle('primary', x === sty);
+      });
+      drawShare(); return;
+    }
     var t = e.target.closest('[data-act]');
     if (!t) return;
     var act = t.getAttribute('data-act');
     var b = activeBook();
+    if (act === 'dlImage') {
+      var cv = document.getElementById('shareCv'); if (!cv) return;
+      var a = document.createElement('a');
+      a.download = '读书陪跑-' + (b ? b.title : '分享') + '.png';
+      a.href = cv.toDataURL('image/png'); a.click(); toast('长图已保存'); return;
+    }
+    if (act === 'copyShareText') {
+      var box = document.getElementById('copyText'); if (!box) return;
+      copy(box.textContent); toast('文案已复制'); return;
+    }
     if (act === 'mask') { if (e.target === t) closeModal(); return; }
     if (act === 'tab') { go(t.getAttribute('data-tab')); return; }
     if (act === 'closeModal') { closeModal(); return; }
@@ -792,6 +975,7 @@ window.RC_CONTENT = (function () {
   function handleChange(e) {
     var t = e.target, act = t.getAttribute && t.getAttribute('data-act');
     var b = activeBook();
+    if (t.id === 'shareSel') { if (b) state.activeId = t.value; save(); drawShare(); return; }
     if (act === 'stageDone' && b) {
       b.stages[t.getAttribute('data-stage')].done = t.checked; save(); renderAll(); return;
     }
